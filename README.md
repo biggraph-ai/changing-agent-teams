@@ -18,7 +18,7 @@ python make_figure.py         # draws figure1.png
 python check_paper.py ../paper/changing-agent-teams.tex
 ```
 
-`evidence_book.py` logs live results without counting them as evidence unless `pool_live=True`. Read Section 8 of the paper before turning that on.
+`evidence_book.py` logs without counting them as evidence unless `pool_live=True`. Read Section 8 of the paper before turning that on.
 
 ## Handoff tests
 
