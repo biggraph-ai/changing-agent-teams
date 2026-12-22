@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below."
+title: "You Don't Have to Test Every Team: Reusable Safety Evidence for Changing Teams of AI Agents"
+type: dataset
+authors:
+  - family-names: Keetha
+    given-names: Nageswar
+    affiliation: "BigGraph AI"
+date-released: 2026-12-22
+license: CC-BY-4.0
+repository-code: "https://github.com/biggraph-ai/changing-agent-teams"

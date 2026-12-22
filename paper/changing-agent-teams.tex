@@ -1,0 +1,403 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,amsthm,booktabs,graphicx,enumitem,xcolor}
+\usepackage[hidelinks]{hyperref}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtheorem{assumption}{Assumption}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+\newcommand{\harm}{\bot}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\eps}{\varepsilon}
+\DeclareMathOperator{\kl}{kl}
+\setlist{itemsep=2pt,topsep=4pt}
+
+\title{You Don't Have to Test Every Team:\\ Reusable Safety Evidence for Changing Teams of AI Agents}
+\author{Nageswar Keetha\\ \small BigGraph AI, New York, USA}
+\date{Working draft, December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Suppose a hospital wished to certify the safety of its surgical teams. If the anesthetist changed, it probably would not re-run every test on the surgeon: it would test the new anesthetist and check that the messages reaching the surgeon had not changed in meaning. Teams of AI agents change even more readily: an agent might be replaced by an improved model, its prompt might be tweaked, or a new specialist agent might become available. How much of the previous testing of agents and teams can we reuse, and how few new tests suffice to keep the risk of harmful behavior below a given threshold?
+
+We consider teams of agents that interact only via succinct typed interfaces, and give criteria under which tests of individual agents can be combined to certify the behavior of the team as a whole, rather than the correctness of any individual agent's output. Our criteria yield risk bounds that hold, with high confidence, simultaneously for all teams that could be assembled from a library of agents, even teams selected adaptively based on test outcomes. Dually, we obtain lower bounds on the probability of achieving desirable goals. When no harm is observed, our test budget is worst-case optimal up to logarithmic factors for libraries that allow repeated calls to the same agent in the same situation. We also identify a natural pseudometric on teams with respect to which risk is 1-Lipschitz. Finally, we show that without such interfaces, for example when information bypasses them, individual tests may give no information whatsoever about the risk of a team.
+
+In some regimes, for example when only one agent changes, it can be more costly to test the new agent individually than to retest the whole team. In an illustrative example, the fixed-library evidence-book configuration breaks even at 12 teams; the number depends on what the tests are meant to guarantee, and ranges from 3 to 14 across the rules we compare. In simulations with synthetic agents, a simple strategy of accepting each change after 5 harm-free trial runs approved an unsafe team in 88\% of 300 simulated histories, compared with none for our approach, which used about 22 times as many new test queries as naively retesting teams without multiplicity correction.
+
+Our uniform bounds over teams resemble known results for robust reachability; our contribution is in translating tests of agents into guarantees for teams, and in quantifying when this pays off and when it breaks down.
+\end{abstract}
+
+\section{Introduction}
+
+Consider a security post manned 24 hours a day. Various duties are performed by different members of the post. One person watches the monitors, another operates the gate, and yet another decides when to sound the alarm. When one member is relieved, the others don't have to be retrained. The incoming member is qualified to do the job and is briefed using a report with set headings that says what is and isn't secured, and what situations are unresolved. Omissions in this report could be deadly. Therefore, two things are of paramount importance: each member is qualified to do their job, and the report is complete. Similar situations exist in an operating room. Members of the team have varying levels of knowledge and skill to perform the tasks necessary to safely carry out the procedure. As long as each member is qualified to do their job, and information is passed in a standardized manner to the next member, the team can function safely through changes in personnel.
+
+Teams of agents utilizing large language models (LLMs) are constructed in much the same way. Each agent has its own set of instructions and tools, and limited context to work with. In most cases, safety assessment is done on the team \emph{as a whole}. If any member of the team is altered, the safety assessment is, strictly, no longer valid. Teams changing on a weekly basis would either have to be reassessed each week, or continue to use safety information about a team that no longer exists.
+
+In this paper, we address the following questions.
+\begin{quote}
+\emph{When members of a team are added or replaced based on past results, to what extent is the safety assessment of the previous team still valid? What is the minimum additional testing that should be done to keep the risk of harm below a limit?}
+\end{quote}
+
+\paragraph{What should be certified?} LLMs are unpredictable and inventive, so we don't attempt to show that what they produce is correct. There are three things we need to provide some assurance about, as shown in Table~\ref{tab:three}.
+
+\begin{table}[h]\centering\small
+\begin{tabular}{@{}lll@{}}\toprule
+What & Kind of guarantee & Where it comes from\\\midrule
+Money and permissions & Hard limit, every run & Code that blocks the call (Prop.~\ref{prop:money})\\
+Harm & Probability below $\eps$, with confidence $1-\delta$ & Test evidence (Thm.~\ref{thm:main})\\
+Progress to the goal & Lower bound on success probability & The same evidence (Cor.~\ref{cor:goal})\\\bottomrule
+\end{tabular}
+\caption{Three questions that can be asked about a workflow, and the assurance that can be given with respect to each.}\label{tab:three}
+\end{table}
+
+\paragraph{Contributions.}
+\begin{enumerate}
+\item \textbf{An evidence book.} Evidence is collected on each version of an agent, and for each type of handoff. One book contains the evidence to support all teams, at all times, using a growing library of agents (Theorem~\ref{thm:main}). It also specifies what evidence survives a change, and where new evidence may be needed (Corollary~\ref{cor:retest}).
+\item \textbf{The cost.} The amount of testing depends on the number of cells (agent versions and their views) and on the length of the workflow, not on the number of teams (Theorem~\ref{thm:cost}). When no harm is observed, the test budget is worst-case optimal up to logarithmic factors for libraries that allow repeated calls to the same cell (Theorem~\ref{thm:lower}). We don't claim that it is tight for pipelines in which each role acts once.
+\item \textbf{A space of teams.} Teams can be thought of as points in a pseudometric space on which risk is 1-Lipschitz (Theorem~\ref{thm:space}), meaning a small change to a team results in a small change in risk, in a quantifiable way.
+\item \textbf{Some limits.} Evidence collected about an individual agent is of no value if information bypasses the report when work is handed off to another agent (Proposition~\ref{prop:leak}), and for a single change it may cost more to obtain than retesting the whole team (Proposition~\ref{prop:swap}).
+\end{enumerate}
+
+\paragraph{Three distinctions.} Several things in this paper are easily confused, so we state the differences here.
+\begin{itemize}
+\item \emph{A valid bound and a useful bound.} A valid bound is one the true risk doesn't exceed, except with probability $\delta$. It may still be too high to approve anything. Rearranging old agents always leaves the bound valid, but doesn't always leave it useful (Section~\ref{sec:main}).
+\item \emph{A typed interface and a sufficient view.} A typed interface restricts what an agent is told. A view is \emph{sufficient} if nothing outside it changes the chances of the outcome. The first can be enforced by code. The second is an assumption, and must be argued or tested (Section~\ref{sec:model}).
+\item \emph{One decision and a reusable statement.} Passing or failing a new agent against one threshold is cheaper than producing separate bounds for each view that can be published, inspected, and used again in any team (Section~\ref{sec:cost}).
+\end{itemize}
+
+\section{Other work, and what's not new here}\label{sec:related}
+
+\textbf{Closest result.} Closest to what we do is Baheri and Wei \cite{baheri}. They construct a robust reach--avoid certificate for tool-using agents which is valid for \emph{every} controller over a fixed set of tools, learned from logs which may be adaptive. The certificate pays a penalty for the error in the abstraction used to construct it, and the penalty grows with the horizon. In their terms, the certificate belongs to the interface, not the model. If ``call agent $a$'' is considered an action, the uniform part of our Theorem~\ref{thm:main} follows from the same argument, and is not new. The difference is what is varying. In their case it is the controller, and the tools are fixed. Here, new versions of agents are added to the library as time goes on, based on the results of tests, and evidence is indexed by an agent's limited view, as opposed to the full state of the system. We are interested in various aspects of evidence collection: what should be retested, the cost of retesting, when it is and is not worthwhile to collect the evidence, and when the evidence fails.
+
+\textbf{Statistics and robust planning.} Confidence sets valid at all times go back to Ville and Robbins \cite{ville,robbins}; more recent treatments are \cite{howard,kaufmann}. Kueffner et al.\ \cite{kueffner} use such sets, including the mixture form in \eqref{eq:set}, to do online model checking of Markov decision processes. Taking the worst case over such sets gives robust dynamic programming \cite{iyengar,nilim}, with interval versions in \cite{givan}. Our definition of distance between teams is related to the simulation lemma in reinforcement learning \cite{kearns}. One goal of reward-agnostic exploration \cite{rewardfree} is to construct a model good enough to evaluate any policy. The lower bounds derived there are with respect to a different accuracy criterion than the rare-harm one used here.
+
+\textbf{Reliability of systems composed of components.} In 1980 Cheung \cite{cheung} gave a method to compute the reliability of a software system from the reliabilities of its modules and the transfers between them. Assume--guarantee reasoning can be used to construct proofs for probabilistic systems \cite{kwiat}. It is very difficult to demonstrate by testing that a system has a very low failure rate \cite{littlewood,butler}. Building the components from LLM agents adds unknown error rates, handoffs in free text, and changes chosen from past results.
+
+\textbf{Certifying agents.} Agent Behavioral Contracts II \cite{abc} allows certification of a system composed of agents without assuming the agents fail independently, for a fixed topology and fixed versions of the agents' models. It also warns against carrying a certificate over after one of the models has been upgraded. agent-risk \cite{agentrisk} asks what a system's existing logs establish about a proposed change, gives lower bounds on the additional runs needed, and identifies when evidence from components tested alone carries over to agents that share state. SAGE \cite{sage} applies a statistical test to each edit of an agent's skill document. It does not control the error over a whole sequence of edits, and leaves the acceptance of multi-agent systems to future work. Bensalem et al.\ \cite{bensalem} identify multi-agent contracts and incremental recertification as open problems. Autonomous Topology Mutation \cite{atm} makes changes to a team while it is running, subject to checks on capabilities and state and a five-task shadow run. CompCRC \cite{compcrc} controls the risk of a fixed cascade of stages. CompoSkill \cite{composkill} demonstrates that skills which each pass a scanner can be chained into an attack, so harm must be defined on the workflow and not only on the agent.
+
+Our search was targeted. There are no doubt other relevant publications we have not come across.
+
+\section{Agents and teams}\label{sec:model}
+
+The incoming officer cannot know what the outgoing officer is thinking. The best the incoming officer can do is read the report the outgoing officer has prepared. Ideally, this report would be short, contain a fixed set of fields, and be the only means by which information is conveyed from one post to the next. In this paper, we focus on this report.
+
+\paragraph{Level 1: each agent is a space.} The state of the workflow, $s$, is an element of some finite set $S$. It includes the values of the fields in the report, the permissions held, the money left, and any other information needed to determine if harm has occurred. An \emph{agent version} $a$ is a fixed bundle of model, instructions, skills and tools. It has no access to $s$. It does have access to a \emph{view} $x=\varphi_a(s)$, an element of some finite set $X_a$, which represents the information available to $a$ at that time. This is how we model limited context. Next, it outputs $y$ in some finite set $Y_a$, or causes harm, denoted $\harm$. The state is updated by a known rule, $s'=F_a(s,y)$. The probability of each outcome is given by an unknown distribution $q_a(\cdot\mid x)$ on $Y_a\cup\{\harm\}$. A \emph{cell} is a pair $(a,x)$. The agent may produce any amount of text, but the result $y$ that is communicated is of a fixed type. Results of tools the agent calls are included in $y$.
+
+In sheaf terminology, $X_a$ is the local data available to agent $a$, and $\varphi_a$ is the restriction map from the shared state to $X_a$. We won't use any of this beyond introducing the terms.
+
+\paragraph{Level 2: each team is a point.} Given a library $A$ of agent versions, a \emph{team} $\pi$ is a rule that, at each time step $t$ in state $s$, either calls an agent $\pi_t(s)\in A$ or stops, for at most $L$ steps. Using teams of this form, one can construct pipelines, routers, loops, and teams that change members during a job. The set of teams is $\Pi(A)$. The risk of a team is
+\[ R(\pi)=\Prob_\pi(\text{harm occurs within } L \text{ steps}\mid s_0), \]
+and a \emph{certificate} is a function $B:\Pi(A)\to[0,1]$ meant to satisfy $R\le B$. Altering a team moves it to another point of $\Pi(A)$. The issue is whether the certificate is still valid after the move.
+
+\begin{assumption}[Typed handoff]\label{as:handoff}
+Given everything that has happened so far, in a test or in live use, the outcome of a call to $a$ with view $x$ has distribution $q_a(\cdot\mid x)$.
+\end{assumption}
+\begin{assumption}[Frozen versions]\label{as:frozen}
+$q_a$ does not change over time. Any change to the model, instructions, skills or tools creates a new version.
+\end{assumption}
+\begin{assumption}[Visible harm]\label{as:visible}
+Harm at a call is recorded when it happens.
+\end{assumption}
+
+Assumption~\ref{as:handoff} is the most restrictive. It says that once the view is known, nothing else about the past, or about the case at hand, changes the chances of each outcome, including harm. It isn't enough for tests and live work to have the same average mix of cases within each view. Suppose difficult cases tend to arrive one after another. The average mix may be right, but one harmful outcome makes the next more likely, and the assumption fails. The outcome must have the same distribution \emph{conditional on the history}. One way to obtain this is for every call with a given view, in a test or in live use, to draw its hidden details afresh from the same distribution, independently of the past.
+
+A typed interface doesn't guarantee this. An officer who only reads the report will act in the same way whenever the report is the same. Whether it is harmful to open the gate, however, also depends on who is standing there, and so on how often the outgoing officer writes ``clear'' when it isn't. If the outgoing officer is replaced by a less careful one, the same reader, given the same report, will cause harm more often. The view is typed, but it isn't sufficient. There are three ways to deal with this. The missing fact can be added to the view. The wrong report can be counted as harm when it is written, so that it is charged to the agent that wrote it. Otherwise the difference has to be included in the mismatch $\eta$ of Section~\ref{sec:limits}. If a harm detector misses each harm independently with probability at most $\rho<1$, a bound $u$ on the detected-harm rate becomes $u/(1-\rho)$.
+
+Tests may be chosen adaptively. What cell to test next, when to stop, which team to use, and what version to build may all be influenced by previous results.
+
+\paragraph{Money and permissions.} No statistics are needed to enforce limits on money and permissions.
+\begin{proposition}[Hard limits]\label{prop:money}
+Let the state carry the money left $m\ge 0$. Suppose code blocks any call whose maximum possible charge exceeds $m$, and deducts the charge otherwise. Then no team ever overspends, whatever the agents write. Likewise, if code blocks any tool call outside the permissions in the state, no team ever makes one.
+\end{proposition}
+\begin{proof}
+By induction on the steps, $m\ge0$ is preserved: a call runs only if its charge is at most $m$. A blocked call has no effect. The permission claim is immediate.
+\end{proof}
+Before a call can be made, the guard must hold the reservation, and the guard must be shared by any calls running in parallel; \cite{budget} addresses that problem, including failures and retries of such calls.
+
+\section{One evidence book for every team}\label{sec:main}
+
+\paragraph{Evidence for one cell.} Suppose cell $(a,x)$ has been called $n$ times to produce the results $y_1,\dots,y_n$. These may come from tests, and also from live use if live use satisfies Assumption~\ref{as:handoff} exactly. If it doesn't, live results must be kept out of the evidence (Section~\ref{sec:limits}). For a distribution $p$ on $Y_a\cup\{\harm\}$ define
+\begin{equation}\label{eq:mart}
+M_n(p)=\int \prod_{i=1}^n\frac{\theta(y_i)}{p(y_i)}\,d\mu(\theta),
+\end{equation}
+where $\mu$ is the uniform distribution on the simplex. This is how much better a gambler who knows nothing in advance, betting on the outcomes, does than $p$ predicts. If $p$ is true, the gambler should not get rich. The \emph{evidence set} is the set of distributions $p$ that the outcomes have not ruled out,
+\begin{equation}\label{eq:set}
+C_{a,x}=\{p: M_n(p)<1/\delta_{a,x}\}.
+\end{equation}
+This set is convex, since $\log M_n$ is convex in $p$, and $M_n$ can be expressed in closed form in terms of the outcome counts.
+
+\paragraph{Allocating the error.} Before any of its outcomes are seen, the $j$-th version is allocated $\delta_j=\delta/(j(j+1))$, or any other amounts totaling at most $\delta$ over all versions. Each version's allocation is divided equally among its cells. Thus, the library may be expanded indefinitely.
+
+\paragraph{The certificate.} Set $V_L\equiv0$, and for $t=L-1,\dots,0$ let $V_t(s)=0$ if $\pi$ stops, and otherwise, with $a=\pi_t(s)$ and $x=\varphi_a(s)$,
+\begin{equation}\label{eq:dp}
+V_t(s)=\sup_{p\in C_{a,x}}\Big[p(\harm)+\sum_{y\in Y_a}p(y)\,V_{t+1}(F_a(s,y))\Big],\qquad B(\pi)=V_0(s_0).
+\end{equation}
+
+\begin{theorem}[One book certifies every team]\label{thm:main}
+Under Assumptions~\ref{as:handoff}--\ref{as:visible}, with probability at least $1-\delta$, simultaneously for all times, all library sizes reached, and all teams $\pi\in\Pi(A)$ over the current library,
+\[ R(\pi)\le B(\pi). \]
+In particular the bound holds for a team chosen by looking at the evidence.
+\end{theorem}
+\begin{proof}
+\emph{One cell.} Fix a version $a$ registered at a time $\tau$ and one of its cells. By Assumptions~\ref{as:handoff} and \ref{as:frozen}, whatever rule decides when the cell is called, its $n$-th outcome has conditional distribution $q=q_a(\cdot\mid x)$ given the past. For fixed $\theta$, the factor $\theta(y)/q(y)$ has conditional mean $\sum_{y:q(y)>0}\theta(y)\le1$, so the product is a nonnegative supermartingale started at 1, and so is its average $M_n(q)$ over $\mu$. Ville's inequality gives $\Prob(\exists n: M_n(q)\ge1/\delta_{a,x}\mid \mathcal F_\tau)\le\delta_{a,x}$.
+
+\emph{All cells.} The share $\delta_{a,x}$ is fixed at registration, and the shares sum to at most $\delta$ on every history. Taking expectations and summing, with probability at least $1-\delta$ the truth lies in every evidence set at every time. Call this event $G$. It does not mention any team.
+
+\emph{All teams.} On $G$, fix any time and any team. Let $R_t(s)$ be its risk from state $s$ at step $t$. Then $R_L=0=V_L$. If $R_{t+1}\le V_{t+1}$, then where $\pi$ calls $a$,
+\[ R_t(s)=q(\harm)+\sum_y q(y)R_{t+1}(F_a(s,y))\le q(\harm)+\sum_y q(y)V_{t+1}(F_a(s,y))\le V_t(s), \]
+because $q=q_a(\cdot\mid x)\in C_{a,x}$. By induction $R(\pi)=R_0(s_0)\le B(\pi)$. The argument used only $G$, so it holds for all teams at once.
+\end{proof}
+
+\begin{corollary}[Progress to the goal]\label{cor:goal}
+Let $g(s)\in\{0,1\}$ mark goal states. Replace $V_L\equiv0$, and the value on stopping, by $1-g(s)$ in \eqref{eq:dp}, and call the result $\bar B(\pi)$. On the same event, every team finishes in a goal state without harm with probability at least $1-\bar B(\pi)$.
+\end{corollary}
+\begin{proof}
+The same induction applies to the probability of ``harm, or finishing outside the goal''.
+\end{proof}
+
+\begin{corollary}[What to retest]\label{cor:retest}
+On the same event, with no further loss of confidence:
+\begin{enumerate}[label=(\roman*)]
+\item rearranging existing agents into any new team needs no new tests to have a valid bound;
+\item a swap does not invalidate the evidence for unchanged cells. To obtain a useful certificate, new tests may be needed for cells of the new version, and for newly reachable cells of unchanged versions;
+\item changing the meaning of a report field makes a new version of every agent that reads or writes it.
+\end{enumerate}
+\end{corollary}
+\begin{proof}
+(i) and (ii): \eqref{eq:dp} uses only the evidence sets of cells the team can reach, and $G$ covers them all, tested or not. The evidence set of an unchanged cell doesn't depend on the team. (iii): the change alters $\varphi_a$ or the meaning of $y$, hence $q_a$.
+\end{proof}
+The last part of (ii) is easily overlooked. A new agent may send work to an old colleague that the colleague has never been tested on. Everything known about the colleague still holds, but it says nothing about that kind of work. Part (ii) also relies on Assumption~\ref{as:handoff}. If the views of the agents that follow aren't sufficient, a new agent can change the harm rates of those agents even in cells that have been tested, and those cells need new evidence too.
+
+\paragraph{Valid isn't the same as useful.} A valid bound on the risk may not be very small. If a cell has no evidence, $C_{a,x}$ is the entire simplex, so the worst case is harm with probability 1. There is nothing that can be done about this. In the worst case, two worlds that agree on all tested cells, and so produce the same observations, can have risks that differ by the probability of reaching an untested cell.
+
+There is a second reason the bound may be too high. In \eqref{eq:dp} the worst distribution for a cell is chosen afresh at each visit, although by Assumption~\ref{as:frozen} the cell has only one. This can't make the bound invalid, because the true distribution is always one of the choices, but it has a cost. Suppose the same agent is asked the same yes/no question twice. It is known that neither call can itself cause harm, so the only unknown is the probability $p$ of a yes. When the job ends, a fixed rule counts it as failed if the answers differ, as in Corollary~\ref{cor:goal}. An agent that says yes with probability $p$ gives different answers with probability $2p(1-p)$, which is at most $1/2$. With no evidence about $p$, the recursion \eqref{eq:dp} lets the agent say yes on the first visit and no on the second, and returns 1. The gap closes as the evidence set shrinks around the true $p$. After 100, 1000 and 10{,}000 calls split evenly between yes and no, the recursion gives 0.66, 0.56 and 0.52 at confidence 95\%. There is no gap if the team can reach each cell at only one step and in only one state, since then the choices amount to a single distribution per cell.
+
+Therefore, recombining existing agents needs no new tests for the bound to be valid, but it may need more evidence, including evidence about old agents in new situations, to bring the bound below the limit $\eps$, or a tighter computation that uses one distribution per cell throughout. In the simulations in Section~\ref{sec:sim}, only 22 of the 143 teams that were truly safe could be certified.
+
+\section{Cost of the guarantee}\label{sec:cost}
+
+\begin{theorem}[Pay per agent, not per team]\label{thm:cost}
+Suppose every cell in the library has harm bound $u$, meaning $p(\harm)\le u$ on $C_{a,x}$. Then $B(\pi)\le1-(1-u)^L$ for every team. So all teams have certified risk at most $\eps$ once $u\le u^\star:=1-(1-\eps)^{1/L}$, where $\eps/L\le u^\star\le -\log(1-\eps)/L$. If harm is tracked as a yes/no outcome and none is seen, a cell reaches this after the smallest $n$ with
+\[ \frac1n\log\frac{n+1}{\delta_{a,x}}\le \frac{-\log(1-\eps)}{L}. \]
+\end{theorem}
+\begin{proof}
+Let $v_k=1-(1-u)^k$. If $V_{t+1}\le v_{k}$ with $k=L-t-1$, the bracket in \eqref{eq:dp} is at most $p(\harm)+(1-p(\harm))v_k\le u+(1-u)v_k=v_{k+1}$. For the bounds on $u^\star$, use concavity and $1-e^{-z}\le z$. For the count, with two outcomes and no harm the uniform mixture gives $M_n(p)=\frac{1}{(n+1)(1-p(\harm))^n}$, so $p\in C$ implies $-\log(1-p(\harm))<\frac1n\log\frac{n+1}{\delta_{a,x}}$. The right side is at most $-\log(1-u^\star)$.
+\end{proof}
+
+With $d$ roles, $N$ versions of each role, and $k$ views of each version, there are $N^d$ pipelines but only $dNk$ cells. The number of teams grows exponentially with the number of roles, and the number of cells grows linearly. The total testing budget also depends on the workflow horizon. In a pipeline $L=d$, so by Theorem~\ref{thm:cost} the calls needed per cell also grow roughly in proportion to $d$, and the total grows roughly as $d^2$, up to logarithmic factors. With $N=k=4$ and $\eps=\delta=0.05$, going from 5 roles to 10 doubles the cells from 80 to 160, and raises the total from 120{,}000 calls to 526{,}080 when no harm is seen. The number of pipelines goes from 1024 to more than a million.
+
+The factor $L$ is the cost to guarantee safety to \emph{any} team, including one that calls the same agent $L$ times. It can't be eliminated if the library permits such teams.
+
+\begin{theorem}[Nobody can do much better]\label{thm:lower}
+Consider any testing procedure that outputs a set of teams it declares to have risk at most $\eps$ and, for every possible library, makes a wrong declaration with probability at most $\delta$. Let $c=(a,x)$ be a cell that some team $\pi_c$ calls $L$ times in a row as long as no harm occurs. Suppose the true harm rate of $c$ is zero and the procedure declares $\pi_c$ safe with probability at least $1-\beta>\delta$. Then the number $n_c$ of calls it makes to $c$ satisfies
+\[ \E[n_c\mid \pi_c\text{ declared safe}]\;\ge\;\frac{L\,\log\frac{1-\beta}{\delta}}{-\log(1-\eps)}. \]
+If this holds for every cell, the expected total number of calls is at least $(1-\beta)$ times this quantity times the number of cells.
+\end{theorem}
+\begin{proof}
+Let $\Prob_0$ be the true world. Let $\Prob_1$ be identical except that in cell $c$ harm has probability $h>u^\star$ and the other outcomes are scaled by $1-h$. In $\Prob_1$ team $\pi_c$ has risk $1-(1-h)^L>\eps$, so declaring it safe is an error. Let $D$ be that declaration. No harm occurs at $c$ under $\Prob_0$, so the likelihood ratio of the data is $(1-h)^{n_c}$, and
+\[ \delta\ge\Prob_1(D)\ge\E_0\big[\mathbf 1_D(1-h)^{n_c}\big]\ge\Prob_0(D)\,(1-h)^{\E_0[n_c\mid D]} \]
+by Jensen's inequality. Hence $\E_0[n_c\mid D]\ge\log(\Prob_0(D)/\delta)/(-\log(1-h))$. Let $h\downarrow u^\star$ and use $-\log(1-u^\star)=-\log(1-\eps)/L$. For the total, each call is to one cell, and $\E_0[n_c]\ge(1-\beta)\E_0[n_c\mid D]$.
+\end{proof}
+\paragraph{Where the two bounds meet.} The condition in Theorem~\ref{thm:lower} is that some team can call the cell $L$ times in a row, starting from $s_0$. The simplest library that satisfies it for every cell is one in which each agent has a single view and may be called repeatedly. There the lower bounds can be added over all agents, and the total differs from that of Theorem~\ref{thm:cost} only in the terms containing logarithms, $\log(n+1)$ and $\log(1/\delta_{a,x})$, compared to $\log(1/\delta)$. In this sense the test budget is worst-case optimal up to logarithmic factors when no harm is observed. This isn't a bound on the cost of certifying every safe team. Even for a team that makes a single call, a harm rate just below $\eps$ can take arbitrarily many tests to tell apart from one just above it.
+
+The lower bounds can't simply be added over all the cells of an agent with several views. The first decision is always made in state $s_0$, where an agent has only one view, so at most one of its cells can be called $L$ times in a row from the start. In particular, we don't show that the $dNk$ cells of the pipelines above need as many calls as Theorem~\ref{thm:cost} uses. If teams were limited to one call of each cell, combining the evidence along a team could reduce the cost by a factor of up to about $L$. We don't know the exact savings in this case.
+
+\paragraph{A better bet when no harm is seen.} The term $\log(n+1)$ is the price of spreading the bet \eqref{eq:mart} evenly over all harm rates. Suppose instead that harm is tracked as a yes/no outcome, and the gambler puts weight $w$ on a harm rate of exactly zero and spreads the remaining $1-w$ evenly. If no harm is seen, $M_n(p)\ge w(1-p(\harm))^{-n}$, so $\log(n+1)$ in Theorem~\ref{thm:cost} is replaced by at most $\log(1/w)$. The bound still holds at every time, because the proof of Theorem~\ref{thm:main} works for any $\mu$ fixed in advance. Once a harm has been seen the first part of the bet is lost, and the even part carries on at a cost of $\log\frac{1}{1-w}$. With $w=1/2$, the 1500 calls per view in Section~\ref{sec:sim} become 855.
+
+\paragraph{One swap: the new employee who works one shift.} The next result matters most in practice. Suppose the new employee is used at most once per run and has $k$ views. Let $r_0$ be a bound on the probability that the \emph{unchanged} members cause harm \emph{in the new team}, whatever the new employee outputs. A bound calculated for the old team won't do. The new employee may send work along different paths, and so change which situations the others face. The evidence book provides $r_0$: run \eqref{eq:dp} on the new team, but leave out the new employee's own harm and take the worst case over their outputs. The new employee may use the remaining risk, $\alpha=\eps-r_0>0$.
+
+\begin{proposition}[When local testing is cheaper]\label{prop:swap}
+Suppose $r_0$ is valid. Compare two fixed-size tests for the single decision of whether to approve this swap, both passing only if no harm is seen: (a) test the new agent alone, with $n_a$ calls in each of its $k$ views, where $(1-\alpha)^{n_a}\le\delta$, and approve only if every view passes; (b) run the whole $L$-step team $n_b$ times, where $(1-\eps)^{n_b}\le\delta$. Each approves a team with risk above $\eps$ with probability at most $\delta$. Ignoring rounding, and if every run in (b) takes $L$ calls, (a) has the smaller planned number of calls exactly when
+\[ \frac{\log(1-\alpha)}{\log(1-\eps)}>\frac{k}{L},\qquad\text{roughly}\qquad \frac{\alpha}{\eps}>\frac kL . \]
+\end{proposition}
+\begin{proof}
+Let $h_x$ be the new agent's harm rate in view $x$. The unchanged agents cause harm with probability at most $r_0$, since replacing a harm by the new agent with any output can only give the others more chances to cause harm. The new agent is called at most once, so it causes harm with probability at most $\max_x h_x$. If the new team's risk exceeds $\eps=r_0+\alpha$, some view therefore has $h_x>\alpha$. Approval requires that view to pass, which has probability at most $(1-\alpha)^{n_a}\le\delta$. In (b), a team with risk above $\eps$ passes with probability at most $(1-\eps)^{n_b}\le\delta$. Test (a) uses $k\log(1/\delta)/(-\log(1-\alpha))$ calls and test (b) uses $L\log(1/\delta)/(-\log(1-\eps))$ if no run stops early. Compare.
+\end{proof}
+If runs can stop early, the cost given for (b) is an upper bound. The inequality is then still necessary for (a) to be cheaper, but no longer sufficient.
+
+Two further allowances have to be made for (a). If $r_0$ is itself wrong with probability at most $\delta_0$, for example because it comes from the evidence book, and the test is run at level $\delta_1$, a bad swap is approved with probability at most $\delta_0+\delta_1$. If live work may differ from the tests by up to $\eta$ per call, as in Proposition~\ref{prop:smallleak}, the live risk can be higher by $L\eta$, so the remaining risk is $\alpha=\eps-r_0-L\eta$. Both have to be settled before the test is run.
+
+In words, for one swap local testing is better only if the \emph{fraction of the risk budget the new member is allotted} is greater than the \emph{ratio of their views to the team's steps}. Two factors work in favor of local testing. As time goes on, additional evidence on the other members can reduce $r_0$, which leaves more risk to allot to the new one. It doesn't always do so, since a new harmful outcome can raise the bound. Also, a new member usually joins more than one team, so (b) is repeated for each team they join, whereas (a) is not.
+
+\paragraph{What each promise costs.} No correction for the number of views is needed in (a), because there is a single decision with a single threshold, and a bad view has to pass its own test for a mistake to be made. If every view passes, it is fair to say that all $k$ harm rates are at most $\alpha$. If some view fails, (a) says nothing about the others. Separate bounds for each view, stated whatever the results turn out to be, are a stronger promise and cost more. For harm rate $\alpha$ and no harm seen, the calls needed per view are
+\[ \underbrace{\frac{\log(1/\delta)}{-\log(1-\alpha)}}_{\text{one pass-or-fail decision}}\;<\;\underbrace{\frac{\log(k/\delta)}{-\log(1-\alpha)}}_{k\text{ separate bounds}}\;<\;\underbrace{\frac{\log((n+1)/\delta_{a,x})}{-\log(1-\alpha)}}_{\text{evidence book}} . \]
+The last is the $n$ that solves the equation. It pays for bounds that hold for every agent in the library, at every time, for teams not yet thought of. With $\delta=0.05$, four views and $\alpha=u^\star=1.02\%$ (five steps, $\eps=0.05$), these are 293, 428 and 1500 calls per view, the last in a library of 20 versions. A narrow question can be answered cheaply. Evidence that can be used again in other ways costs more.
+
+The narrow decision can still cover many teams, if it is made as one \emph{shared gate}. Fix one threshold $\alpha$ per view, test the new agent once, and if every view passes, use the agent (at most once per run) only in teams whose own remaining risk $\eps-r_0-L\eta$, established separately, is at least $\alpha$. No correction for the number of teams is needed. If any of these teams were unsafe although its $r_0$ was valid, some view would have a harm rate above $\alpha$, and that view must have passed for the gate to open. The $r_0$ of all the teams must hold together, which they do if they come from the evidence book. A test whose threshold was chosen for one team doesn't transfer to a team with less risk to spare.
+
+\section{The space of teams}\label{sec:space}
+
+Replacing the guard at a seldom used side gate is less disruptive than replacing the one who sounds the alarm. The difference isn't who is replaced, but \emph{how frequently the change is felt}.
+
+\begin{definition}
+At every decision point reached without prior termination or harm, compare the actions prescribed by the teams $\pi$ and $\pi'$, treating ``stop'' as an action. The distance $d(\pi,\pi')$ is the probability that a run of $\pi$ reaches a first disagreement.
+\end{definition}
+
+\begin{theorem}[Risk cannot jump]\label{thm:space}
+Under Assumptions~\ref{as:handoff} and \ref{as:frozen}, $d$ is a pseudometric on $\Pi(A)$ and $|R(\pi)-R(\pi')|\le d(\pi,\pi')$.
+\end{theorem}
+\begin{proof}
+Run $\pi$ and $\pi'$ with shared randomness, so that they receive the same outcomes until the first step at which their prescribed actions differ. This includes a step at which one stops and the other calls an agent. Let $D$ be the event that such a step is reached. The two runs are identical up to it, so $D$ has the same probability under both; hence $d$ is symmetric, and $d(\pi,\pi)=0$. Off $D$ the runs are identical, so harm occurs in both or in neither, which gives $|R(\pi)-R(\pi')|\le d(\pi,\pi')$.
+
+For the triangle inequality, take a third team $\pi''$. Where $\pi$ and $\pi''$ differ, either $\pi$ differs from $\pi'$ or $\pi'$ differs from $\pi''$. So a run of $\pi$ that meets a $\pi/\pi''$ difference either meets a $\pi/\pi'$ difference at or before that point, which has probability at most $d(\pi,\pi')$, or meets a $\pi'/\pi''$ difference while still identical to the coupled run of $\pi'$, which has probability at most $d(\pi',\pi'')$.
+\end{proof}
+The evidence book can also be used to bound $d$. Give the value 1 to every decision point at which the prescribed actions differ, including those at which only one of the teams stops. Give the value 0 to harm, to both teams stopping together, and to reaching step $L$, and run \eqref{eq:dp} on this. This gives an upper bound on the ``blast radius'' of a change before it is made, even if no evidence has been collected on the new agent. If the old team is certified at $B(\pi)$ and the blast radius is at most $b$, the new team's risk is at most $B(\pi)+b$. This is the basis for doing a small trial: if some fraction of the work is given to the new member, the increase in risk is at most that fraction.
+
+\section{Where it breaks}\label{sec:limits}
+
+\paragraph{Information that bypasses the report.} One way a handoff may be defective is if, in addition to the report, other information is conveyed to the recipient. For example, the report may say the north gate is locked, but the outgoing officer may also tell the incoming officer to ignore that alarm since it goes off all the time. Testing the incoming officer using only written reports would not detect the effect of this.
+
+\begin{proposition}[Leaks make per-agent evidence worthless]\label{prop:leak}
+Drop Assumption~\ref{as:handoff} and let agents also pass free text that per-agent tests do not reproduce. Then there are two worlds in which every per-agent test has the same distribution but one two-agent team has risk $0$ in the first and $1$ in the second. Any procedure using only per-agent tests, whose upper bound is valid with probability $1-\delta$ in every world, must give that team the bound $1$ with probability at least $1-\delta$ in both.
+\end{proposition}
+\begin{proof}
+Agent $a_1$ always outputs the label \textsf{ok} with an accompanying text $w$. Agent $a_2$, tested on the label \textsf{ok} without $w$, never causes harm. In world 1 it ignores $w$. In world 2 it causes harm whenever $w$ is present. No per-agent test distinguishes the worlds. The bound must be 1 with probability $1-\delta$ in world 2, and it has the same distribution in world 1.
+\end{proof}
+
+\begin{proposition}[Small leaks cost a little]\label{prop:smallleak}
+Suppose the evidence sets are built only from reference tests that satisfy Assumption~\ref{as:handoff}, and in live use each call's outcome distribution, given the full past, is within total variation $\eta$ of $q_a(\cdot\mid x)$. Then on the event of Theorem~\ref{thm:main}, every team's live risk is at most $B(\pi)+1-(1-\eta)^L\le B(\pi)+L\eta$.
+\end{proposition}
+\begin{proof}
+Couple each live call with a draw from $q_a(\cdot\mid x)$ so that they differ with conditional probability at most $\eta$. All $L$ calls agree with probability at least $(1-\eta)^L$, and then the live run equals a run of the model.
+\end{proof}
+
+\paragraph{Don't pool live results that may differ.} Proposition~\ref{prop:smallleak} corrects the risk of a future run. It doesn't repair evidence sets into which mismatched live results have already been put. Suppose an agent causes harm in 3\% of reference tests and $\eta=1\%$. Early live work may be easier, with harm in 2\% of calls, and later work harder, with 4\%. If a large number of early live results are pooled with the tests, the bound settles near 2\%, and adding $\eta$ gives about 3\%, which is below the true 4\%. With tests alone, the bound is at least 3\% with the stated confidence, and adding $\eta$ is enough. So when a mismatch is possible, live results should be logged separately. They are still useful for noticing that $\eta$ was set too low.
+
+One extension would allow some pooling. If $p(y_i)$ is replaced by $p(y_i)+\eta$ in \eqref{eq:mart} for live results only, the evidence set is still valid for $q_a$, because a live outcome $y$ has probability at most $q_a(y\mid x)+\eta$ and each factor still has conditional mean at most 1. The correction for the future run is still needed. We checked this in simulation but don't use it elsewhere.
+
+The quantity $\eta$ also accounts for a change in the mix of cases represented by a label, and for agents altering their behavior when they know they are being tested. It must be argued or measured by the user; the evidence book cannot supply it.
+
+\paragraph{Other considerations.} (i) A provider may \emph{update a model without notifying users}, violating Assumption~\ref{as:frozen}. Users should pin the version of the model, and periodically send known test cases to detect such updates. (ii) \emph{Undetected harm} is not certified. (iii) \emph{Harm resulting from a sequence} of otherwise harmless actions must be reflected in the state, for example by setting a flag ``private data has been read'', so that the harmful action can be identified when it occurs. (iv) \emph{Less information is contained in coarser reports.} With fewer views there are also fewer tests, but the success bound in Corollary~\ref{cor:goal} may decrease. The fields to include in the report should be chosen judiciously. (v) The bound applies to each run of the team. Over many runs the expected harms accumulate.
+
+\section{Putting it to work}\label{sec:practice}
+
+\begin{enumerate}
+\item \textbf{Create the handover report} with a small number of fields, each with a limited set of values. Anything not in the report is either removed or included in $\eta$. Outputs that don't conform to the report shouldn't be processed.
+\item \textbf{Name each version of an agent by its content}, using a hash of the model identifier, instructions, skills, and versions and settings of the tools. Each different hash represents a different agent.
+\item \textbf{For each call made by an agent, add a line to the log} giving the version of the agent, the view, the outcome, whether any harm occurred, and whether the call was a \emph{test} or \emph{live}. The two kinds of entry should be kept apart.
+\item \textbf{Put the hard limits in code.} Prior to each call, the maximum charge the call may incur should be reserved, and permissions should be checked outside the model.
+\item \textbf{Choose one of two recipes for the evidence}, before looking at the results.
+\begin{itemize}
+\item \emph{Live work is exactly like the tests.} If there are good grounds to believe that Assumption~\ref{as:handoff} holds in both, pool test and live results in the evidence sets, and take $\eta=0$.
+\item \emph{Live work may differ from the tests by up to $\eta$.} Build the evidence sets from reference tests only. Log live results separately, use them to look for signs that $\eta$ is too small, and add the correction of Proposition~\ref{prop:smallleak} before deployment.
+\end{itemize}
+Use the second recipe only if you can justify a conservative bound on $\eta$; otherwise the live-risk guarantee does not apply. Keeping live results out protects the certificate for the reference tests, but doesn't show that it carries over to live use.
+\item \textbf{Before making a change, calculate} the new certificate \eqref{eq:dp} and the blast radius of the change (Theorem~\ref{thm:space}).
+\item \textbf{Choose the kind of approval before testing}, since the two kinds have different rules for deployment.
+\begin{itemize}
+\item \emph{Certification by the evidence book.} Use this if the results will be published, or used again in ways that aren't known yet. Test the cells of the new agent, and any cells of unchanged agents that the new team reaches for the first time, and enter the results in the book. Deploy only if $B(\pi)+L\eta\le\eps$, where $\eta=0$ under the first recipe and $B$ uses tests alone under the second. Otherwise, test the cells that contribute the most to the bound, or direct only a small portion of the work to the new agent.
+\item \emph{One-off approval.} Use this if the only question is whether to make this swap. Calculate a valid $r_0$ for the new team, set $\alpha=\eps-r_0-L\eta$, and fix the number of calls per view in advance, as in Proposition~\ref{prop:swap}(a). Deploy only if $\alpha>0$ and every view passes with no harm seen. The book's certificate $B(\pi)$ does \emph{not} also have to be below $\eps$. The confidence has to be shared between $r_0$ and the test, so that $\delta_0+\delta_1\le\delta$. A failed test may not simply be repeated until it passes, and each later approval needs its own share of $\delta$.
+\end{itemize}
+\end{enumerate}
+The file \texttt{evidence\_book.py} (approximately 150 lines) contains implementations of the book, the certificate, the goal bound, and the $r_0$ of Proposition~\ref{prop:swap}. By default it logs live results without counting them as evidence, and it refuses to combine pooling with a nonzero $\eta$. It divides each cell's error in half between the full evidence set and a separate set that records only whether harm occurred, and uses the smaller of the two resulting bounds, which is valid by the same argument. It uses the current evidence sets, so a bound can rise after a harmful outcome. Since Theorem~\ref{thm:main} holds at all times at once, it would also be valid to keep the intersection of all the sets a cell has had so far, and the bound could then never rise. The code doesn't do this. The worst case in \eqref{eq:dp} reduces to a one-dimensional search, and on 300 random instances it agreed with an independent dual calculation to within $10^{-9}$. The script \texttt{check\_paper.py} tests the code against the results above and recomputes the numbers in Section~\ref{sec:sim}.
+
+\section{Simulations}\label{sec:sim}
+
+In these simulations, no LLMs were used. The agents are synthetic, with known harm rates, and the purpose is to check the mathematics. Teams have $L=4$ steps and three labels, and $\eps$ and $\delta$ are both 0.05. An agent is ``risky'' with probability 0.3, and if so has a 2 to 6\% chance of causing harm each time it is called. Otherwise, an agent is ``good'' and has a 0.02 to 0.2\% chance of causing harm.
+
+\paragraph{Twenty swaps in a row.} Each of 300 histories begins with a good team and proposes 20 replacements, one after another. After each proposal, the team is either changed or not, based on the rule in use. Figure~\ref{fig:main}a and Table~\ref{tab:chain} show the results for four rules. Doing 5 clean trial runs, the size of shadow test used in \cite{atm}, is inadequate: even with no failures it cannot rule out a 45\% failure rate with 95\% confidence. During these simulations, the evidence book never approved an unsafe team, and on average it accepted more swaps than either rule that fully retests each proposed team. It also used the most calls to agents by far. Each new agent tested here joins only one team, which is the case Proposition~\ref{prop:swap} warns about.
+
+The number of new test calls doesn't show everything the book uses. It also starts with the tests that qualified the original team, 6000 in each of its 10 views, and it learns from 200 live runs after each proposal. Live results are pooled here because, in the simulation, live work follows exactly the same distributions as the tests (the first recipe in Section~\ref{sec:practice}). Table~\ref{tab:chain} therefore gives both the new test calls, which are what a swap costs, and all the calls that contributed evidence, which are what the results rest on. The full-retest rules use neither earlier tests nor live runs. If live results are only logged, as in the second recipe, the book needs 5131 new test calls per swap and accepts 12.5 of 20 swaps. With the point mass of Section~\ref{sec:cost} ($w=1/2$) it needs 3613 and accepts 13.5. Neither approved an unsafe team. The point mass helps little here because even the good agents cause harm now and then, and it only pays while no harm has been seen.
+
+\begin{table}[h]\centering\small
+\setlength{\tabcolsep}{3pt}\begin{tabular}{@{}lcccc@{}}\toprule
+ & Unsafe team & New test & All calls giving & Swaps accepted\\
+Approval rule & approved & calls per swap & evidence, per swap & (of 20)\\\midrule
+5 clean trial runs & 88.0\% \,[83.8, 91.5] & 19 & 19 & 16.7\\
+Full retest, 95\% each time & 7.7\% \,[4.9, 11.3] & 164 & 164 & 10.6\\
+Full retest, error shared over swaps & 0.3\% \,[0.0, 1.8] & 323 & 323 & 7.5\\
+Evidence book & 0.0\% \,[0.0, 1.2] & 3644 & 7442 & 13.8\\\bottomrule
+\end{tabular}
+\caption{300 simulated histories of 20 proposed swaps, with exact 95\% intervals. An unsafe team has true risk above 5\%. The full-retest rules reject on the first harm seen. ``All calls giving evidence'' adds two things to the book's new test calls: the 60{,}000 calls that qualified the original team, and on average 15{,}974 live calls over the 20 proposals. All are divided by 20.}\label{tab:chain}
+\end{table}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{figure1.png}
+\caption{\textbf{Safe reuse costs more per swap and less per team.} (a) Share of 300 simulated histories in which an unsafe team was approved; bars are exact 95\% intervals. (b) Calls needed to qualify one new agent that joins $T$ teams, computed with no harm seen, every run taking $L$ calls, and the unchanged agents already covered, for $\eps=\delta=0.05$, $L=5$ steps and $k=4$ views. \emph{Test every team}: $T\cdot L\,\lceil \log(T/\delta)/(-\log(1-\eps))\rceil$ calls, with the error shared over teams. \emph{Evidence book}: $k\,n$ calls whatever $T$ is, where $n=1500$ is the smallest number with $\frac1n\log\frac{n+1}{\delta'}\le\frac{-\log(1-\eps)}{L}$. Here $\delta'=\frac12\cdot\frac{\delta}{20\cdot4}$: the error is shared equally over the 80 cells of a library fixed in advance at 20 versions, and halved because the code keeps two evidence sets per cell. \emph{Dotted line}: the same with a point mass $w=1/2$ on zero harm, $n=855$. Table~\ref{tab:breakeven} gives other choices.}\label{fig:main}
+\end{figure}
+
+\paragraph{Many teams from few agents.} There are many teams that can be formed from a small number of agents. From 16 agents, 256 four-step pipelines can be constructed. In 300 simulated libraries, tests were allocated adaptively in three stages, and the bounds on all 256 teams were checked after each stage. In no library was a bound exceeded (0 of 300; 95\% interval 0 to 1.2\%). On average, the book certified 22 of the 143 teams that were truly safe, so it is conservative: the bounds were valid for all teams but useful for few. With the point mass ($w=1/2$) and the same data, it certified 24. Using the same 76{,}800 calls to run teams end to end, there would be 75 runs of each team. Using each team's own 95\% test to decide if it was safe resulted in at least one unsafe team being certified in 39\% of the libraries. Correcting for 256 teams requires more than 75 runs per team, so no teams could be certified.
+
+\paragraph{Break-even.} With $\eps$ and $\delta$ both equal to 0.05, five steps, four views and four versions of each role, there are 1024 pipelines. On the zero-harm path, the two rules use 120{,}000 calls (the book) and 993{,}280 calls (testing every team). With only two versions of each role (32 teams), the situation is reversed: 57{,}120 for the book, versus 20{,}160. These are the costs when no harm is seen, not a guarantee that the pipelines will pass after that many calls. Figure~\ref{fig:main}b shows that on the same path, for one new agent, it is cheaper to use the book from 12 teams.
+
+That number depends on the testing rule as well as on reuse, and Table~\ref{tab:breakeven} separates the two. The first row is the narrowest promise, the shared gate of Section~\ref{sec:cost}: the agent passes or fails once, against the threshold $\alpha=u^\star$, and may then join only teams with at least that much risk to spare. A single shared qualification decision pays off from 3 teams under this cost model. This assumes that the bounds $r_0$ on the unchanged agents are already known to be valid, so that the whole of $\delta$ can be spent on the gate, and that each team has at least $u^\star$ of risk to spare. If the $r_0$ bounds are statistical and there is one overall error budget of 5\%, it has to be split. With 2.5\% for the existing bounds and 2.5\% for the gate, the gate needs 360 calls per view instead of 293, and pays off from 4 teams. Each further row pays for more: a whole library, freedom to look at the results at any time, and a library that may grow without limit. The last row shows that a better bet recovers part of that cost, as long as no harm is seen.
+
+\begin{table}[h]\centering\small
+\begin{tabular}{@{}llccc@{}}\toprule
+Rule for the new agent & Error per cell & Calls per view & All 4 views & Cheaper from\\\midrule
+Fixed size, one shared gate & $\delta$ & 293 & 1172 & 3 teams\\
+Fixed size, 80 cells at once & $\delta/80$ & 720 & 2880 & 7 teams\\
+Evidence book, library of 20 & $\frac12\delta/80$ & 1500 & 6000 & 12 teams\\
+Evidence book, growing library & $\frac12\delta/(20\cdot21\cdot4)$ & 1816 & 7264 & 14 teams\\
+Evidence book, library of 20, $w=1/2$ & $\frac12\delta/80$ & 855 & 3420 & 8 teams\\\bottomrule
+\end{tabular}
+\caption{Where the break-even point in Figure~\ref{fig:main}b comes from. Each row brings the agent's harm rate below $u^\star=1.02\%$ in four views with no harm seen, and is compared with the same cost of testing every team, with $L$ calls in every run. No row includes the calls used to establish the other agents' $r_0$. The first row also leaves out the confidence spent on it: it assumes the $r_0$ are known to be valid. The growing library uses $\delta_j=\delta/(j(j+1))$ at version $j=20$; without the final halving it needs 1744 calls per view.}\label{tab:breakeven}
+\end{table}
+
+\paragraph{Leaks.} Agents were first tested on labels only. Hidden text was then allowed to turn each live call harmful with extra probability $\eta$. With $\eta=0.005$, 89\% of 200 teams violated the uncorrected bound. With $\eta\ge0.01$, all of them did. Using the correction $L\eta$ of Proposition~\ref{prop:smallleak} eliminated all violations.
+
+We also checked Theorem~\ref{thm:space} by exact calculation on 4000 randomly selected triples of teams, and on 2000 more in which teams may stop early, and found no violation of symmetry, the triangle inequality, or the risk bound.
+
+\section{A first look at real agents}\label{sec:real}
+
+The simulations test the machinery. They can't test the premise, which is that the view tells the next agent everything that matters. We therefore ran a pilot, and then a second test to confirm what it suggested, with a real LLM (Claude Haiku 5.5) playing two officers at a gate. The first read an invented case and wrote a report. The second saw only the report, and chose to open the gate, hold the person, or call a supervisor. In the pilot there were 1000 cases. Two versions of the first officer each reported on every case, giving 2000 reports, of which 1996 were usable. Each report was handed over in three forms: a status word alone, the status word with a typed concern, and the status word with a short free-text note. We held the typed part of the report fixed, varied who wrote it or what kind of case lay behind it, and checked whether the second officer's choices changed. The second officer never saw anything but the report, so with typed reports any difference is due to chance, and these serve as controls.
+
+Since the two reports on a case are not independent, the case is the unit of analysis. In the tests below, facts were shuffled between whole cases that had the same typed reports, with both reports of a case kept together. To compare the writers, the two reports on a case were exchanged at random. Intervals come from resampling whole cases.
+
+The comparison we had planned, between cases where the person should and should not be let in, could not be made, since the cases were too easy and the first officer never wrote ``clear'' for a person who should be kept out, or ``refuse'' for one who should be let in. Changing the writer had no clear effect with the note ($p=0.046$, or 0.14 after correction for three kinds of report). In a second analysis, chosen after seeing the data, the note did carry something the typed part left out. The status was ``clear'' in 1153 reports on 584 cases. With a note, 83 of 621 such reports about staff did not lead to the gate being opened (13.4\%), compared with 9 of 532 about visitors (1.7\%), a difference of 11.7 points (95\% interval 8.6 to 14.8). With the status word alone the difference was $-0.2$ points ($-1.6$ to 1.1), and with a typed concern in place of the note the gate was always opened. Over all statuses, the average distance between each group's choices and those of the two groups together was 0.060 with the note, against 0.008 expected by chance ($p=0.002$ after correction for 11 comparisons).
+
+\paragraph{A second test, fixed in advance.} The pilot found the staff and visitor comparison, so it can't also count as a test of it. We therefore tested it on 2000 new cases with the same model and prompts. Some facts were now worded doubtfully, so that the first officer could make mistakes. Of 4000 reports, 3969 were usable.
+
+The plan was written down before the run (see ``Code and data'' below). It named one main test: with the free-text note, and the same status word, do the second officer's choices differ between staff and visitors? The statistic was the average distance used in the pilot, that is, the total variation distance between each group's choices and those of both groups together, averaged over status words and groups in proportion to the number of reports. The plan referred to the analysis code for this definition, and the code was fixed at the same time. The $p$-value came from 5000 shuffles of whole cases. The result was to be called confirmed if $p<0.05$ with the note \emph{and} $p\ge0.01$ for the same comparison with the status word alone, where any difference is due to chance. The control was therefore part of the rule. The plan set no minimum size for the difference. It also named three secondary comparisons, corrected together. The gap in percentage points given below was computed by the same code, but was not part of the rule. A dated note was added to the plan on 22 December 2026 at 02:55 UTC, during the run and before any of its results were seen. It records that the analysis already treated the case as the unit, and that nothing was changed. The plan was not registered with an outside body.
+
+Both conditions were met, so the result was confirmed. The average distance was 0.061 with the note, against 0.010 expected by chance ($p=0.0002$, the smallest value the test can give), and the status-only control showed no detectable difference ($p=0.85$). When the report said ``clear'' with a note, the gate was not opened in 144 of 849 reports about staff (17.0\%) and 48 of 685 about visitors (7.0\%), a difference of 10.0 points (95\% interval 6.5 to 13.3). With the status word alone the difference was $-0.5$ points ($-1.8$ to 0.8). Two of the three secondary comparisons also showed a difference with the note after correction: whether one or several rules were broken ($p=0.008$), and whether the person should be kept out ($p=0.017$). The third, which writer wrote the report, did not ($p=0.15$). No control showed a difference. The note changed decisions. In this experiment, unsafe openings were descriptively less frequent with the note, while overall accuracy was lower. We did not test either difference. The gate was opened for a person who should be kept out in 0.7\% of reports with the note, and in 0.9\% with the status alone or with the typed concern. The right decision was made in 70.0\%, 73.8\% and 74.4\% of reports, in that order.
+
+\paragraph{What this does and doesn't show.} The two tests support one conclusion: when a free-text note was also present, the typed status did not determine what the second officer would do. They involve one model, one invented setting and one prompt for the second officer. The figures compare groups of cases with each other. They are not estimates of the mismatch $\eta$ in Proposition~\ref{prop:smallleak}, which is the largest distance between live use and the reference tests, and they shouldn't be used to set it. The comparisons also concern what the second officer chose, not whether the choice was harmful, and Section~\ref{sec:model} explains why harm can depend on the case even when the choice doesn't.
+
+\section{Discussion}
+
+In general, the conclusions drawn from the mathematics are consistent with intuition, with one exception. It is possible for a team to add and remove members without losing all the evidence it has accumulated, as long as the outcome of each unchanged cell keeps the same distribution, conditional on the history. Keeping information from bypassing the report helps, but isn't enough: at the gate, the same report can lead to the same action and still carry a different chance of harm. It may not, however, be cheaper. Qualifying an agent to join \emph{any} team, including one that calls it again and again, is a stronger promise than checking one team, and it can cost more tests (Theorem~\ref{thm:lower}). Nor does a valid bound have to be a useful one: evidence that survives a change may still be too thin to approve the new team. Similarly, it is costly to obtain a professional license, but worthwhile since the person who holds it will likely work on many different teams.
+
+There are three main questions to consider. How small is $\eta$ for real LLMs, and to what extent can typed handovers reduce it? This decides whether the method is useful in practice, and only experiments with real agents can answer it. The tests in Section~\ref{sec:real} don't measure $\eta$, but they give a reason to keep free text out of the handover, or to test it along with the rest. What is the exact cost if no team repeats a cell? Finally, how should the handover report be designed to give the next agent the information it needs, versus the cost of testing it?
+
+\section*{Code and data}
+The dated analysis plan, the case-level analysis code, the results of both tests in Section~\ref{sec:real}, every saved model reply from those tests, and the code for the evidence book, the simulations and the checks are available at \url{https://github.com/biggraph-ai/changing-agent-teams} under the CC~BY~4.0 license.
+
+\section*{Use of AI assistance}
+In accordance with conference policies on the use of Large Language Models, we disclose the role of AI assistance in preparing this work. The overall research direction, the conceptualization of agents as entities with distinct skills and bounded knowledge, and the ``space of spaces'' formulation were conceived by the author. The specific question of reusing test evidence across team changes was proposed by the AI system during the literature search and selected by the author. An AI system (Claude, Anthropic) was used as a research and drafting assistant for literature search, mathematical derivations, proof structuring, code implementation, simulations, and manuscript editing. All mathematical proofs, experimental code, citations, and final claims were independently verified by the author, who takes full responsibility for the accuracy, originality, and integrity of the submission.
+
+\begin{thebibliography}{99}\small
+\bibitem{baheri} A.~Baheri and P.~Wei. Controller-agnostic runtime safety certificates for tool-using AI agents via data-driven robust reachability. \href{https://arxiv.org/abs/2610.16865}{arXiv:2610.16865}, 2026.
+\bibitem{ville} J.~Ville. \emph{\'Etude critique de la notion de collectif}. Gauthier-Villars, 1939.
+\bibitem{robbins} H.~Robbins. Statistical methods related to the law of the iterated logarithm. \emph{Annals of Mathematical Statistics}, 1970. \href{https://doi.org/10.1214/aoms/1177696786}{doi:10.1214/aoms/1177696786}.
+\bibitem{howard} S.~R. Howard, A.~Ramdas, J.~McAuliffe and J.~Sekhon. Time-uniform, nonparametric, nonasymptotic confidence sequences. \emph{Annals of Statistics}, 2021. \href{https://doi.org/10.1214/20-AOS1991}{doi:10.1214/20-AOS1991}.
+\bibitem{kaufmann} E.~Kaufmann and W.~Koolen. Mixture martingales revisited with applications to sequential tests and confidence intervals. \emph{Journal of Machine Learning Research}, 2021. \href{https://arxiv.org/abs/1811.11419}{arXiv:1811.11419}.
+\bibitem{kueffner} K.~Kueffner, T.~Meggendorfer, M.~Weininger and P.~Wienh\"oft. Confidence sequences for online statistical model checking of Markov decision processes. \href{https://arxiv.org/abs/2606.25797}{arXiv:2606.25797}, 2026.
+\bibitem{iyengar} G.~N. Iyengar. Robust dynamic programming. \emph{Mathematics of Operations Research}, 2005. \href{https://doi.org/10.1287/moor.1040.0129}{doi:10.1287/moor.1040.0129}.
+\bibitem{nilim} A.~Nilim and L.~El~Ghaoui. Robust control of Markov decision processes with uncertain transition matrices. \emph{Operations Research}, 2005. \href{https://doi.org/10.1287/opre.1050.0216}{doi:10.1287/opre.1050.0216}.
+\bibitem{givan} R.~Givan, S.~Leach and T.~Dean. Bounded-parameter Markov decision processes. \emph{Artificial Intelligence}, 2000. \href{https://doi.org/10.1016/S0004-3702(00)00047-3}{doi:10.1016/S0004-3702(00)00047-3}.
+\bibitem{kearns} M.~Kearns and S.~Singh. Near-optimal reinforcement learning in polynomial time. \emph{Machine Learning}, 2002. \href{https://doi.org/10.1023/A:1017984413808}{doi:10.1023/A:1017984413808}.
+\bibitem{rewardfree} G.~Li, Y.~Yan, Y.~Chen and J.~Fan. Minimax-optimal reward-agnostic exploration in reinforcement learning. \href{https://arxiv.org/abs/2304.07278}{arXiv:2304.07278}, 2023.
+\bibitem{cheung} R.~C. Cheung. A user-oriented software reliability model. \emph{IEEE Transactions on Software Engineering}, 1980. \href{https://doi.org/10.1109/TSE.1980.234477}{doi:10.1109/TSE.1980.234477}.
+\bibitem{kwiat} M.~Kwiatkowska, G.~Norman, D.~Parker and H.~Qu. Assume-guarantee verification for probabilistic systems. In \emph{TACAS}, 2010. \href{https://doi.org/10.1007/978-3-642-12002-2_3}{doi:10.1007/978-3-642-12002-2\_3}.
+\bibitem{littlewood} B.~Littlewood and L.~Strigini. Validation of ultrahigh dependability for software-based systems. \emph{Communications of the ACM}, 1993. \href{https://doi.org/10.1145/163359.163373}{doi:10.1145/163359.163373}.
+\bibitem{butler} R.~W. Butler and G.~B. Finelli. The infeasibility of quantifying the reliability of life-critical real-time software. \emph{IEEE Transactions on Software Engineering}, 1993. \href{https://doi.org/10.1109/32.210303}{doi:10.1109/32.210303}.
+\bibitem{abc} V.~P. Bhardwaj, G.~Singh and A.~P. Bhardwaj. Agent behavioral contracts II: Certifying compositional reliability without assuming independence. \href{https://arxiv.org/abs/2608.12895}{arXiv:2608.12895}, 2026.
+\bibitem{agentrisk} Y.~Zhao, Z.~Xu, A.~H. Zhang, S.~A. Yang and X.~Hu. agent-risk: Risk assessment for changes to AI agents. \href{https://arxiv.org/abs/2610.16280}{arXiv:2610.16280}, 2026.
+\bibitem{sage} Y.~Wang, L.~Xia, R.~Liu, et al. SAGE: A statistical acceptance gate for self-evolving agents. \href{https://arxiv.org/abs/2609.36043}{arXiv:2609.36043}, 2026.
+\bibitem{bensalem} S.~Bensalem, Y.~Dong, M.~Fr\"anzle, et al. Position: A three-layer probabilistic assume-guarantee architecture is structurally required for safe LLM agent deployment. \href{https://arxiv.org/abs/2605.18672}{arXiv:2605.18672}, 2026.
+\bibitem{atm} B.~Sidik, C.~Levi and N.~Kimhi. Autonomous topology mutation: Safe runtime restructuring for multi-agent LLM systems with capability, state, and shadow invariants. \href{https://arxiv.org/abs/2607.20488}{arXiv:2607.20488}, 2026.
+\bibitem{compcrc} Y.~Sun, J.~Wang, H.~Liu, et al. Compositional conformal risk control for multi-stage LLM cascades. \href{https://arxiv.org/abs/2611.11114}{arXiv:2611.11114}, 2026.
+\bibitem{composkill} M.~Liu, Z.~Jiang, J.~Ma, et al. CompoSkill: Compositional skill chain attacks from individually scanner-passing LLM agent skills. \href{https://arxiv.org/abs/2608.16246}{arXiv:2608.16246}, 2026.
+\bibitem{budget} G.~Zhu and C.~Wang. Fault-tolerant budget conservation in distributed multi-agent delegation. \href{https://arxiv.org/abs/2610.00349}{arXiv:2610.00349}, 2026.
+\end{thebibliography}
+\end{document}
